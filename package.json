@@ -1,0 +1,11 @@
+{
+  "name": "consent-that-speaks",
+  "version": "0.1.0",
+  "description": "Voice-first consent, community governance and benefit-sharing for health data (prototype, synthetic data only)",
+  "main": "core.js",
+  "scripts": {
+    "test": "node test.js"
+  },
+  "license": "MIT",
+  "author": "Swasti Dubey"
+}
