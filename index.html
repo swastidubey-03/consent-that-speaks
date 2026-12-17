@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Consent That Speaks: working prototype</title>
+<title>Our Voices, Our Terms (Consent That Speaks): working prototype</title>
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mute:#6b675f;--line:#dedbd2;--acc:#1f5f4a;--acc2:#e8f1ed;--warn:#9a4a00;--warn2:#fff1e0;--bad:#a3261f;--bad2:#fde9e7;--ok:#1d6b3a;--ok2:#e3f3e8}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
@@ -22,25 +22,26 @@ select,input,textarea{border:1px solid var(--line);border-radius:8px;padding:6px
 .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.keys button{background:#3b3b3b;color:#fff;border:0;border-radius:10px;padding:12px 0;font-size:18px;cursor:pointer}.keys button:hover{background:#505050}.keys button:disabled{opacity:.35}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line);background:#fafafa}.pill.ok{background:var(--ok2);color:var(--ok);border-color:#b7dcc3}.pill.bad{background:var(--bad2);color:var(--bad);border-color:#f2b9b4}.pill.open{background:var(--acc2);color:var(--acc)}.pill.warn{background:var(--warn2);color:var(--warn)}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:600}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.vote{display:flex;gap:4px;align-items:center;margin:3px 0;font-size:13px}.vote span.n{width:200px}.vote button{padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:12px}.vote button.sel{background:var(--acc);color:#fff;border-color:var(--acc)}.vote button.sel.r{background:var(--bad);border-color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.vote{display:flex;gap:4px;align-items:center;margin:3px 0;font-size:13px;flex-wrap:wrap}.vote span.n{width:200px}.vote button{padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:12px}.vote button.sel{background:var(--acc);color:#fff;border-color:var(--acc)}.vote button.sel.r{background:var(--bad);border-color:var(--bad)}
 code,.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}ul{margin:4px 0 4px 18px;padding:0}.bar{height:8px;background:#eee;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
 label.f{display:block;font-size:13px;color:var(--mute);margin-top:8px}label.f input,label.f select,label.f textarea{display:block;width:100%;margin-top:2px;color:var(--ink)}
 </style>
 </head>
 <body>
 <header>
-  <h1>Consent That Speaks</h1>
-  <p>Voice-first consent, community governance and benefit-sharing for health data, for people who can't use forms or apps.</p>
-  <div class="banner"><b>Simulation.</b> All participants below are synthetic. There is no real phone line, no real health data and no live council. Pidgin text is a draft that needs native-speaker review. The rules, ledger and call flow are real, running code with 19 passing tests.</div>
+  <h1>Our Voices, Our Terms</h1>
+  <p>Community control of mental health data: one voice question, a council that can refuse or set terms, and a public log. Prototype name: Consent That Speaks.</p>
+  <div class="banner"><b>Simulation.</b> All participants below are synthetic. There is no real phone line, no real health data and no live council. Pidgin text is a draft that needs native-speaker review; Yoruba and Hausa are not written yet. The rules, ledger and call flow are real, running code with 25 passing tests.</div>
   <nav id="nav" role="tablist"></nav>
 </header>
 <main id="main"></main>
 <script src="core.js"></script>
 <script>
-const C = ConsentCore, KEY = 'cts-ledger-v1', SITES = ['Ibadan (Bodija)', 'Durumi camp, Abuja', 'New Kuchingoro camp, Abuja'];
+const C = ConsentCore, KEY = 'cts-ledger-v2', SITES = ['Ibadan (Bodija)', 'Durumi camp, Abuja', 'New Kuchingoro camp, Abuja'];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let L, tab = 'phone', sess = null, transcript = [], ended = false, speak = false, callMode = 'new', callSite = SITES[0], lookup = '', tampered = false;
 const rng = Math.random;
+const STATUS = { open: 'open', approved: 'approved', denied: 'denied by rules', rejected: 'refused', blocked: 'blocked' };
 
 function seed() {
   const l = C.makeLedger(), r = C.mulberry32(2026), T0 = Date.UTC(2026, 10, 2);
@@ -48,11 +49,12 @@ function seed() {
   let i = 0;
   for (const [site, n] of plan) for (let k = 0; k < n; k++, i++) {
     const pid = String(100000 + Math.floor(r() * 900000)), ts = T0 + i * 3600e3;
-    C.append(l, 'ENROLLED', { pid, lang: r() < .4 ? 'pcm' : 'en', site, channel: r() < .7 ? 'voice' : 'whatsapp-prompt' }, ts);
-    [['care_record', 1], ['community_research', .75], ['ai_model_training', .45], ['external_sharing', .2]].forEach(([p, q]) => C.append(l, 'CONSENT_SET', { pid, purpose: p, value: r() < q }, ts));
+    C.append(l, 'ENROLLED', { pid, lang: r() < .4 ? 'pcm' : 'en', site, channel: 'voice' }, ts);
+    C.append(l, 'CONSENT_SET', { pid, value: r() < (site === SITES[2] ? .6 : .75) }, ts);
   }
-  C.submitRequest(l, { id: 'r-seed', requester: 'University of Ibadan (College of Medicine)', use: 'academic_research', purpose: 'community_research', site: 'all', benefitPct: 0, fee: 0, description: 'Patterns of anxiety and depression screening results by age group.' }, T0 + 200e6);
-  ['c1', 'c2', 'y1', 'l1'].forEach((s, j) => C.castVote(l, 'r-seed', s, 'approve', T0 + 201e6 + j));
+  C.submitRequest(l, { id: 'r-seed', requester: 'University of Ibadan (College of Medicine)', use: 'academic_research', site: 'all', benefitPct: 0, fee: 0, licenceMonths: 12, description: 'Patterns of anxiety and depression screening results by age group.' }, T0 + 200e6);
+  ['c1', 'c2', 'y1'].forEach((s, j) => C.castVote(l, 'r-seed', s, 'approve', T0 + 201e6 + j));
+  C.castVote(l, 'r-seed', 'l1', 'approve_terms', T0 + 201e6 + 9, 'Findings go back to the council first, in Pidgin and Yoruba.');
   C.release(l, 'r-seed', T0 + 202e6);
   return l;
 }
@@ -84,53 +86,58 @@ function phoneView() {
     <div class="row"><label class="small"><input type="checkbox" ${speak ? 'checked' : ''} onchange="speak=this.checked;if(!speak&&window.speechSynthesis)speechSynthesis.cancel()"> Read aloud (browser voice)</label></div>
   </div><div>
     <div class="card"><h2>Try the call</h2>
-      <p class="small mute">Press keys on the phone. Digits are the only input, so it works on any basic phone, by IVR, or read out by a community health worker. Answer the comprehension check wrongly twice to see the safe fallback.</p>
+      <p class="small mute">This is the call a person gets a day after care, on their own phone, away from the health worker. Digits are the only input, so it works on any basic phone. Answer the comprehension check wrongly twice to see the safe fallback, or say you are under 18.</p>
       <div class="row"><label class="small">Site <select onchange="callSite=this.value">${SITES.map(s => `<option ${s === callSite ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
-      <div class="row"><button class="b" onclick="startCall('new')">New enrolment call</button><button class="b alt" onclick="startCall('returning')">Returning caller (use a code)</button></div>
-      <p class="small mute">Returning caller: enter a six-digit code from a call you made, or one of these just-enrolled codes: <span class="mono">${esc(recent)}</span>. Menu: 1 hear choices, 2 change one, 3 who used my data, 4 withdraw everything.</p>
+      <div class="row"><button class="b" onclick="startCall('new')">New call (a day after care)</button><button class="b alt" onclick="startCall('returning')">Returning caller (use a code)</button></div>
+      <p class="small mute">Returning caller: enter a six-digit code from a call you made, or one of these just-enrolled codes: <span class="mono">${esc(recent)}</span>. Menu: 1 hear my choice, 2 change it, 3 who used my data, 4 leave and ask for deletion, 5 hear recent council decisions.</p>
     </div>
     <div class="card"><h2>What this call does differently</h2><ul class="small">
-      <li><b>Layered, separate yes/no</b> for four uses, not one "I agree" box. Saying no to AI training or sharing never affects care.</li>
+      <li><b>One question, not a form.</b> Let the council decide for me, or never use my data beyond my care. Saying no never changes care.</li>
+      <li><b>Adults only in the pilot.</b> Anyone who says they are under 18 hears a kind goodbye and nothing is saved.</li>
       <li><b>Teach-back check.</b> We ask if care stops when you say no and if you can change your mind. Wrong twice means nothing is saved and a community health worker visits in person.</li>
-      <li><b>Withdrawal in the same call.</b> Any time, any choice, or everything, plus a deletion request.</li>
-      <li><b>"Who used my data"</b> reads back real releases from the ledger, and whether recipients were told to stop after you withdrew.</li>
+      <li><b>Leaving takes one call.</b> Change your mind or ask for deletion any time, without the health worker.</li>
+      <li><b>A public log you can listen to.</b> "Who used my data" and "recent council decisions" are read back from the ledger, with when each licence ends.</li>
       <li><b>No health content on the line.</b> The call carries consent only. Records stay at the clinic.</li></ul></div>
   </div></div>`;
 }
 
 /* ---------- council ---------- */
+const needTerms = {};
 function reqCard(r, st) {
-  const chk = C.checkRequest(st, r), rel = st.accesses.find(a => a.requestId === r.id), rule = C.POLICY.purposes[r.purpose];
+  const chk = C.checkRequest(st, r), rel = st.accesses.find(a => a.requestId === r.id), rule = C.ruleFor(r);
   const badge = { open: 'open', approved: 'ok', denied: 'bad', rejected: 'bad', blocked: 'warn' }[r.status] || 'open';
+  const lbl = { approve: 'yes', approve_terms: 'yes, on our terms', reject: 'no', block: 'block' };
   const votes = C.POLICY.seats.map(s => { const v = r.votes[s.id]; const dis = r.status !== 'open' ? 'disabled' : '';
-    return `<div class="vote"><span class="n">${esc(s.name)}</span>${['approve', 'reject', 'block'].map(c => `<button ${dis} class="${v === c ? 'sel ' + (c === 'approve' ? '' : 'r') : ''}" onclick="vote('${r.id}','${s.id}','${c}')">${c}</button>`).join('')}</div>`; }).join('');
-  return `<div class="card"><div class="row"><b>${esc(r.requester)}</b>${!chk.ok && r.status === 'open' ? '<span class="pill bad">fails policy: cannot be released</span>' : '<span class="pill ' + badge + '">' + r.status + '</span>'}${rel ? '<span class="pill ok">released to ' + rel.count + ' records</span>' : ''}</div>
-    <div class="small mute">${esc(C.PURPOSE_LABEL.en[r.purpose])} · ${esc(C.USES[r.use] || r.use)} · scope: ${esc(r.site === 'all' ? 'all sites' : r.site)} · benefit share ${Number(r.benefitPct) || 0}% of $${Number(r.fee) || 0}</div>
+    return `<div class="vote"><span class="n">${esc(s.name)}</span>${['approve', 'approve_terms', 'reject', 'block'].map(c => `<button ${dis} class="${v === c ? 'sel ' + (c === 'approve' || c === 'approve_terms' ? '' : 'r') : ''}" onclick="vote('${r.id}','${s.id}','${c}')">${lbl[c]}</button>`).join('')}${v === 'approve_terms' ? `<span class="small mute">terms: ${esc(r.voteTerms[s.id])}</span>` : ''}</div>`; }).join('');
+  return `<div class="card"><div class="row"><b>${esc(r.requester)}</b>${!chk.ok && r.status === 'open' ? '<span class="pill bad">fails rules: cannot be released</span>' : '<span class="pill ' + badge + '">' + (STATUS[r.status] || r.status) + '</span>'}${rel ? '<span class="pill ok">released to ' + rel.count + ' records until ' + C.dateOf(rel.expiresTs) + '</span>' : ''}</div>
+    <div class="small mute">${esc(C.USES[r.use] || r.use)}${C.isCommercial(r.use) ? ' (commercial)' : ''} · scope: ${esc(r.site === 'all' ? 'all sites' : r.site)} · licence ${Number(r.licenceMonths) || 0} months · ${Number(r.benefitPct) || 0}% of $${Number(r.fee) || 0} to the community fund</div>
     <p class="small">${esc(r.description)}</p>
-    <div class="small">Policy check: ${chk.ok ? '<span class="pill ok">passes</span> ' + chk.eligible.length + ' consenting people in scope' : chk.reasons.map(x => '<span class="pill bad">' + esc(x) + '</span>').join(' ')}</div>
+    <div class="small">Rules check: ${chk.ok ? '<span class="pill ok">passes</span> ' + chk.eligible.length + ' people chose "let the council decide" in scope' : chk.reasons.map(x => '<span class="pill bad">' + esc(x) + '</span>').join(' ')}</div>
     ${r.reasons && r.reasons.length ? '<div class="small mute" style="margin-top:4px">' + esc(r.reasons.join('; ')) + '</div>' : ''}
-    <div class="small mute" style="margin-top:6px">Needs ${rule ? rule.need : '?'} of 7 approvals, including at least one lived-experience member. Any lived-experience member can block.</div>
+    ${r.terms && r.terms.length ? '<div class="small" style="margin-top:4px"><b>Terms set by the council:</b> ' + esc(r.terms.join('; ')) + '</div>' : ''}
+    <div class="small mute" style="margin-top:6px">Needs ${rule.need} of 7 approvals, including at least one lived-experience member. Any lived-experience member can block. Every licence also requires findings to come back first and any model to be retrained without data from people who withdraw.</div>
     <details style="margin-top:6px"><summary class="small">Council votes (${Object.keys(r.votes).length}/7)</summary>${votes}</details>
-    ${r.status === 'approved' && !rel ? `<div class="row"><button class="b" onclick="doRelease('${r.id}')">Release to ${chk.eligible.length} consenting records</button></div>` : ''}</div>`;
+    ${r.status === 'approved' && !rel ? `<div class="row"><button class="b" onclick="doRelease('${r.id}')">Release to ${chk.eligible.length} records, licence ${Number(r.licenceMonths)} months</button></div>` : ''}</div>`;
 }
 function councilView() {
   const st = C.derive(L), reqs = Object.values(st.requests).reverse();
   const presets = {
-    a: { requester: 'Teesside University', purpose: 'community_research', use: 'academic_research', site: 'all', benefitPct: 0, fee: 0, description: 'Compare screening scores across informal settlements in Ogun and Oyo.' },
-    b: { requester: 'Pidgin health-chatbot startup', purpose: 'ai_model_training', use: 'model_development', site: 'all', benefitPct: 5, fee: 20000, description: 'Fine-tune a Pidgin mental-health chatbot. Offers 5% to the community.' },
-    c: { requester: 'Regional insurance company', purpose: 'external_sharing', use: 'insurance_underwriting', site: 'all', benefitPct: 30, fee: 50000, description: 'Use records to price health insurance.' },
-    d: { requester: 'State health agency', purpose: 'external_sharing', use: 'public_health_programme', site: SITES[2], benefitPct: 10, fee: 8000, description: 'Plan outreach for New Kuchingoro camp.' },
-    e: { requester: 'Open-source speech lab', purpose: 'ai_model_training', use: 'model_development', site: 'all', benefitPct: 15, fee: 12000, description: 'Train a Yoruba/Pidgin speech model for low-resource health IVR. Offers 15%.' }
+    a: { requester: 'Teesside University', use: 'academic_research', site: 'all', benefitPct: 0, fee: 0, licenceMonths: 12, description: 'Compare screening scores across informal settlements in Ogun and Oyo.' },
+    b: { requester: 'Pidgin health-chatbot startup', use: 'model_development', site: 'all', benefitPct: 5, fee: 20000, licenceMonths: 12, description: 'Fine-tune a Pidgin mental-health chatbot. Offers 5% to the community fund.' },
+    c: { requester: 'Regional insurance company', use: 'insurance_underwriting', site: 'all', benefitPct: 30, fee: 50000, licenceMonths: 12, description: 'Use records to price health insurance.' },
+    d: { requester: 'State health agency', use: 'public_health_programme', site: SITES[2], benefitPct: 0, fee: 8000, licenceMonths: 6, description: 'Plan outreach for New Kuchingoro camp.' },
+    e: { requester: 'Open-source speech lab', use: 'model_development', site: 'all', benefitPct: 15, fee: 12000, licenceMonths: 12, description: 'Train a Yoruba/Pidgin speech model for low-resource health IVR. Offers 15%.' },
+    f: { requester: 'Data broker', use: 'commercial_product', site: 'all', benefitPct: 20, fee: 90000, licenceMonths: 0, description: 'Wants the data with no end date.' }
   };
   window._presets = presets;
-  return `<div class="card"><h2>Community data council</h2><p class="small mute">Seven seats: 3 community health workers, 2 young people, 2 people with lived experience. Nobody gets data because they asked: the policy engine checks first, then the council votes. In a real deployment the seats and thresholds are set by the community charter, not by me.</p>
-    <div class="row small"><b>Hard rules (code, not goodwill):</b> <span class="pill">minimum ${C.POLICY.K_MIN} consenting people per release</span><span class="pill">red-line uses always denied</span><span class="pill">10% benefit floor for AI and outside sharing</span><span class="pill">lived-experience block</span></div></div>
+  return `<div class="card"><h2>Community data council</h2><p class="small mute">Seven seats: 3 community health workers, 2 young people, 2 people with lived experience. Nobody gets data because they asked: the rules check runs first, then the council decides every request: yes, no, or yes on its terms. In a real deployment the seats and thresholds are set by the community charter, not by me.</p>
+    <div class="row small"><b>Hard rules (code, not goodwill):</b> <span class="pill">only people who chose "let the council decide"</span><span class="pill">minimum ${C.POLICY.K_MIN} people per release</span><span class="pill">red-line uses always denied</span><span class="pill">every licence expires (max ${C.POLICY.MAX_LICENCE_MONTHS} months)</span><span class="pill">commercial users pay at least 10% into the fund</span><span class="pill">retrain without withdrawn data</span><span class="pill">lived-experience block</span></div></div>
     <div class="card"><h2>New data request</h2><div class="row"><span class="small">Load an example:</span>
-      ${[['a', 'Research'], ['b', 'AI at 5%'], ['c', 'Insurer'], ['d', 'Small camp'], ['e', 'Open speech lab']].map(([k, n]) => `<button class="b alt" onclick="fillReq('${k}')">${n}</button>`).join('')}</div>
+      ${[['a', 'Research'], ['b', 'AI startup at 5%'], ['c', 'Insurer'], ['d', 'Small camp'], ['e', 'Open speech lab'], ['f', 'No end date']].map(([k, n]) => `<button class="b alt" onclick="fillReq('${k}')">${n}</button>`).join('')}</div>
     <div class="grid2" style="grid-template-columns:1fr 1fr"><div>
       <label class="f">Requester<input id="q_req" value="Example requester"></label>
-      <label class="f">Purpose<select id="q_pur">${Object.keys(C.POLICY.purposes).map(p => `<option value="${p}">${C.PURPOSE_LABEL.en[p]}</option>`).join('')}</select></label>
-      <label class="f">Intended use<select id="q_use">${Object.entries(C.USES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div><div>
+      <label class="f">Intended use<select id="q_use">${Object.entries(C.USES).map(([k, v]) => `<option value="${k}">${v}${C.isCommercial(k) ? ' (commercial)' : ''}</option>`).join('')}</select></label>
+      <label class="f">Licence length (months, 1 to ${C.POLICY.MAX_LICENCE_MONTHS})<input id="q_mon" type="number" value="12" min="0"></label></div><div>
       <label class="f">Scope<select id="q_site"><option value="all">All sites</option>${SITES.map(s => `<option>${s}</option>`).join('')}</select></label>
       <label class="f">Fee offered (USD)<input id="q_fee" type="number" value="0" min="0"></label>
       <label class="f">Share to community fund (%)<input id="q_pct" type="number" value="0" min="0" max="100"></label></div></div>
@@ -138,32 +145,38 @@ function councilView() {
     <div class="row"><button class="b" onclick="submitReq()">Submit request</button></div></div>
     ${reqs.map(r => reqCard(r, st)).join('')}`;
 }
-function fillReq(k) { const p = window._presets[k]; q_req.value = p.requester; q_pur.value = p.purpose; q_use.value = p.use; q_site.value = p.site; q_fee.value = p.fee; q_pct.value = p.benefitPct; q_desc.value = p.description; }
-function submitReq() { C.submitRequest(L, { id: 'r' + L.entries.length, requester: q_req.value, purpose: q_pur.value, use: q_use.value, site: q_site.value, fee: Number(q_fee.value) || 0, benefitPct: Number(q_pct.value) || 0, description: q_desc.value }); save(); render(); }
-function vote(id, seat, c) { try { C.castVote(L, id, seat, c); } catch (e) { alert(e.message); } save(); render(); }
+function fillReq(k) { const p = window._presets[k]; q_req.value = p.requester; q_use.value = p.use; q_site.value = p.site; q_fee.value = p.fee; q_pct.value = p.benefitPct; q_mon.value = p.licenceMonths; q_desc.value = p.description; }
+function submitReq() { C.submitRequest(L, { id: 'r' + L.entries.length, requester: q_req.value, use: q_use.value, site: q_site.value, fee: Number(q_fee.value) || 0, benefitPct: Number(q_pct.value) || 0, licenceMonths: Number(q_mon.value) || 0, description: q_desc.value }); save(); render(); }
+function vote(id, seat, c) {
+  let terms = '';
+  if (c === 'approve_terms') { terms = prompt('Yes, on our terms. What are the terms?', 'Findings go back to the council first, in local languages.'); if (!terms) return; }
+  try { C.castVote(L, id, seat, c, undefined, terms); } catch (e) { alert(e.message); } save(); render();
+}
 function doRelease(id) { try { C.release(L, id); } catch (e) { alert(e.message); } save(); render(); }
 
 /* ---------- community ---------- */
 function communityView() {
-  const st = C.derive(L), ps = Object.values(st.participants), notices = C.withdrawalNotices(st);
-  const rows = SITES.map(s => { const a = ps.filter(p => p.site === s), c = k => a.filter(p => p.consents[k] === true && p.consents.care_record === true).length;
-    const cell = k => { const n = c(k); return `<td>${n}${k !== 'care_record' && n < C.POLICY.K_MIN ? ' <span class="pill bad">below ' + C.POLICY.K_MIN + '</span>' : ''}</td>`; };
-    return `<tr><td>${esc(s)}</td><td>${a.length}</td>${C.PURPOSES.map(cell).join('')}</tr>`; }).join('');
+  const st = C.derive(L), ps = Object.values(st.participants), notices = C.withdrawalNotices(st, Date.now());
+  const rows = SITES.map(s => { const a = ps.filter(p => p.site === s), yes = a.filter(p => p.consent === true).length, no = a.filter(p => p.consent === false).length;
+    return `<tr><td>${esc(s)}</td><td>${a.length}</td><td>${yes}${yes < C.POLICY.K_MIN ? ' <span class="pill bad">below ' + C.POLICY.K_MIN + '</span>' : ''}</td><td>${no}</td></tr>`; }).join('');
   const lp = lookup && st.participants[lookup], mine = lp ? st.accesses.filter(a => a.pids.includes(lookup)) : [];
-  return `<div class="card"><h2>Community view</h2><div class="row small"><span class="pill">${ps.length} synthetic participants</span><span class="pill">${st.accesses.length} releases</span><span class="pill ok">community fund $${st.fund.toFixed(2)}</span><span class="pill">${st.declined} declined</span><span class="pill">${st.deferred} sent to in-person visit</span><span class="pill ${notices.length ? 'warn' : ''}">${notices.length} withdrawal notices owed to recipients</span><span class="pill">${st.erasures.length} deletion requests</span></div>
-    <h3>Who has said yes, per site</h3><table><tr><th>Site</th><th>Enrolled</th><th>Clinic record</th><th>Research</th><th>AI training</th><th>Outside sharing</th></tr>${rows}</table>
-    <p class="small mute">A red flag means nobody can be released from that site for that use, because the group is too small to protect anonymity. Try the "Small camp" request on the Council tab.</p></div>
+  const dec = st.decisions.slice().reverse();
+  return `<div class="card"><h2>Community view</h2><div class="row small"><span class="pill">${ps.length} synthetic participants</span><span class="pill">${st.accesses.length} releases</span><span class="pill ok">community fund $${st.fund.toFixed(2)}</span><span class="pill">${st.underAge} under-18 callers turned away</span><span class="pill">${st.deferred} sent to in-person visit</span><span class="pill ${notices.length ? 'warn' : ''}">${notices.length} withdrawal notices owed to recipients</span><span class="pill">${st.erasures.length} deletion requests</span></div>
+    <h3>Who chose what, per site</h3><table><tr><th>Site</th><th>Enrolled</th><th>Let the council decide</th><th>Never beyond my care</th></tr>${rows}</table>
+    <p class="small mute">A red flag means nobody can be released from that site, because the group is too small to protect anonymity. Try the "Small camp" request on the Council tab.</p></div>
+  <div class="card"><h2>Public log of council decisions</h2>${dec.length ? `<table><tr><th>Requester</th><th>Use</th><th>Decision</th><th>Terms</th></tr>${dec.map(d => `<tr><td>${esc(d.requester)}</td><td>${esc(C.USES[d.use] || d.use)}</td><td>${esc(STATUS[d.status] || d.status)}</td><td>${esc((d.terms || []).join('; '))}</td></tr>`).join('')}</table>` : '<p class="small mute">No decisions yet.</p>'}
+    <p class="small mute">Callers can hear this list by pressing 5 on the returning-caller menu.</p></div>
   <div class="card"><h2>Look up a participant</h2><div class="row"><input id="lk" placeholder="6-digit code" value="${esc(lookup)}" style="width:160px"><button class="b" onclick="lookup=lk.value.trim();render()">Show</button></div>
     ${lookup && !lp ? '<p class="small mute">No such code.</p>' : ''}
-    ${lp ? `<p class="small">Code <b>${lp.pid}</b> · ${esc(lp.site)} · ${lp.lang === 'pcm' ? 'Pidgin' : 'English'}</p><div class="row">${C.PURPOSES.map(p => `<span class="pill ${lp.consents[p] ? 'ok' : 'bad'}">${C.PURPOSE_LABEL.en[p]}: ${lp.consents[p] ? 'yes' : 'no'}</span>`).join('')}</div>
-    <p class="small"><b>Used ${mine.length} time(s).</b> ${mine.map(a => esc(a.requester) + ' (' + esc(C.USES[a.use] || a.use) + ')').join('; ')}</p>` : ''}</div>`;
+    ${lp ? `<p class="small">Code <b>${lp.pid}</b> · ${esc(lp.site)} · ${lp.lang === 'pcm' ? 'Pidgin' : 'English'}</p><div class="row"><span class="pill ${lp.consent ? 'ok' : 'bad'}">${lp.consent ? 'Let the council decide' : 'Never beyond my care'}</span></div>
+    <p class="small"><b>Used ${mine.length} time(s).</b> ${mine.map(a => esc(a.requester) + ' (' + esc(C.USES[a.use] || a.use) + ', licence ends ' + C.dateOf(a.expiresTs) + ')').join('; ')}</p>` : ''}</div>`;
 }
 
 /* ---------- ledger ---------- */
 function ledgerView() {
   const v = C.verify(L), es = L.entries.slice(-40).reverse();
-  const brief = e => e.type === 'CONSENT_SET' ? `${e.data.pid}: ${e.data.purpose} = ${e.data.value}` : e.type === 'ENROLLED' ? `${e.data.pid} (${e.data.site})` : e.type === 'VOTE' ? `${e.data.id}: ${e.data.seat} ${e.data.choice}` : e.type === 'ACCESS_RELEASED' ? `${e.data.requestId} to ${e.data.requester}: ${e.data.count} records, fund $${e.data.fund}` : e.type === 'REQUEST_SUBMITTED' ? `${e.data.id}: ${e.data.requester}` : e.type === 'REQUEST_DECIDED' ? `${e.data.id}: ${e.data.status}` : JSON.stringify(e.data);
-  return `<div class="card"><h2>Open ledger</h2><p class="small mute">Every consent, change, vote and release is an entry chained to the one before by a SHA-256 hash. Anyone with a copy can verify nothing was changed or removed. It holds pseudonymous codes, never names or health content.</p>
+  const brief = e => e.type === 'CONSENT_SET' ? `${e.data.pid}: ${e.data.value ? 'let the council decide' : 'never beyond my care'}` : e.type === 'ENROLLED' ? `${e.data.pid} (${e.data.site})` : e.type === 'VOTE' ? `${e.data.id}: ${e.data.seat} ${e.data.choice}${e.data.terms ? ' (' + e.data.terms + ')' : ''}` : e.type === 'ACCESS_RELEASED' ? `${e.data.requestId} to ${e.data.requester}: ${e.data.count} records, licence ends ${C.dateOf(e.data.expiresTs)}, fund $${e.data.fund}` : e.type === 'REQUEST_SUBMITTED' ? `${e.data.id}: ${e.data.requester}` : e.type === 'REQUEST_DECIDED' ? `${e.data.id}: ${e.data.status}` : JSON.stringify(e.data);
+  return `<div class="card"><h2>Open ledger</h2><p class="small mute">Every choice, change, vote and release is an entry chained to the one before by a SHA-256 hash. Anyone with a copy can verify nothing was changed or removed. It holds pseudonymous codes, never names or health content.</p>
     <div class="row"><span class="pill ${v.ok ? 'ok' : 'bad'}">${v.ok ? 'Chain valid · ' + v.length + ' entries · head ' + v.head.slice(0, 12) : 'CHAIN BROKEN at entry #' + v.brokenAt}</span>
     <button class="b alt" onclick="tamper()">Simulate someone editing history</button><button class="b alt" onclick="L=load();tampered=false;render()">Restore</button><button class="b alt" onclick="dl()">Download ledger JSON</button><button class="b alt" onclick="if(confirm('Reset to the original synthetic data?')){localStorage.removeItem('${KEY}');L=seed();save();sess=null;transcript=[];render()}">Reset demo</button></div>
     <table><tr><th>#</th><th>Event</th><th>Detail</th><th>Hash</th></tr>${es.map(e => `<tr><td>${e.seq}</td><td>${e.type}</td><td>${esc(brief(e))}</td><td class="mono">${e.hash.slice(0, 10)}</td></tr>`).join('')}</table></div>`;
@@ -173,14 +186,16 @@ function dl() { const a = document.createElement('a'); a.href = URL.createObject
 
 /* ---------- safeguards ---------- */
 function safeView() {
-  return `<div class="card"><h2>What is real, and what is not</h2><table><tr><th>Real, tested code</th><th>Simulated or still to be done with SRHI</th></tr><tr><td><ul><li>Keypad consent flow in English and Pidgin with teach-back and safe fallback</li><li>Tamper-evident ledger, replayable state</li><li>Council rules, k-threshold, red lines, benefit floor, lived-experience block</li><li>Withdrawal that stops future release and flags notices owed to recipients</li></ul></td><td><ul><li>No telephony yet (IVR or WhatsApp prompt gateway)</li><li>Pidgin is a draft; Yoruba and Hausa not written (need native speakers and community testing)</li><li>Council seats, thresholds, red lines are placeholders for the community's own charter</li><li>No real participants, no ethics review, no legal review of Nigeria's data protection rules</li></ul></td></tr></table></div>
+  return `<div class="card"><h2>What is real, and what is not</h2><table><tr><th>Real, tested code</th><th>Simulated or still to be done with SRHI</th></tr><tr><td><ul><li>One-question keypad call in English and Pidgin, adults only, with teach-back and safe fallback</li><li>Tamper-evident ledger, replayable state, a public log you can hear on the call</li><li>Council rules: yes, no, or yes on its terms; minimum group size; red lines; lived-experience block</li><li>Licences that expire, a fund for commercial use, and withdrawal that stops all future use and flags what recipients owe (stop and retrain)</li></ul></td><td><ul><li>No telephony yet (IVR gateway)</li><li>Pidgin is a draft; Yoruba and Hausa not written (need native speakers and community testing)</li><li>Council seats, thresholds and red lines are placeholders for the community's own charter</li><li>A model already trained cannot unlearn: the licence only requires retraining, and that needs audit by the council</li><li>No real participants, no ethics review, no legal review of Nigeria's data protection rules</li></ul></td></tr></table></div>
   <div class="card"><h2>Hard questions, and where the design stands</h2>
-    <h3>Is WhatsApp safe for this?</h3><p class="small">Not for health content. WhatsApp is Meta's platform. In this design the channel only carries consent prompts and a pseudonymous code. Health records never travel over it. Voice/IVR is the default; a WhatsApp voice note is an option for the consent prompts only. The gateway should be self-hostable and open source.</p>
-    <h3>Could a community health worker pressure someone?</h3><p class="small">Yes, and that is the main risk of any intermediary model. Mitigations built in: the participant can call alone from their own phone; consent is per-use; the code belongs to the participant; withdrawal does not need the worker; the teach-back check protects against "yes" given without understanding. Still needs an ethics review and a plan for reporting pressure.</p>
-    <h3>What if data is already released?</h3><p class="small">It cannot be recalled from someone who already holds it. The honest promise is: nobody new gets it, and every recipient is notified to stop and delete (see "notices owed" on the Community tab). Releases should be aggregated, time-limited and contractually bound.</p>
-    <h3>Can the community be outvoted by money?</h3><p class="small">Money can't buy a yes: only consenting records are eligible, the policy check runs before votes count, and lived-experience members can block. The charter, not a funder, sets the red lines.</p>
+    <h3>Why a council and not just consent?</h3><p class="small">One person's yes cannot speak for a community that carries the stigma if the data leaks. So each person decides only one thing: let the council decide, or never use my data beyond my care. The council decides every actual request, and can refuse or set terms.</p>
+    <h3>Is WhatsApp safe for this?</h3><p class="small">Not for health content. WhatsApp is Meta's platform. In this design the channel only carries the consent call and a pseudonymous code. Health records never travel over it. Voice/IVR is the default. The gateway should be self-hostable and open source.</p>
+    <h3>Could a community health worker pressure someone?</h3><p class="small">Yes, and that is the main risk of any intermediary model. Mitigations built in: the call comes a day after care, from the person's own phone, away from the health worker; the code belongs to the participant; leaving does not need the worker; the teach-back check protects against a "yes" given without understanding. Still needs an ethics review and a plan for reporting pressure.</p>
+    <h3>What if data is already released?</h3><p class="small">It cannot be recalled from someone who already holds it. The honest promise is: nobody new gets it, licences end on a date, and every recipient is told to stop using it and to retrain any model without it (see "notices owed" on the Community tab).</p>
+    <h3>Can the community be outvoted by money?</h3><p class="small">Money can't buy a yes: only people who chose "let the council decide" are eligible, the rules check runs before votes count, commercial users must pay into the community fund, and lived-experience members can block. The charter, not a funder, sets the red lines.</p>
+    <h3>Why adults only?</h3><p class="small">Guardian consent and children's data need their own design and ethics review. The pilot excludes under-18s: anyone who says they are under 18 hears a kind goodbye and nothing is saved.</p>
     <h3>Legal basis</h3><p class="small">Nigeria's Data Protection Act 2023 treats health data as sensitive and generally bars processing without a listed ground such as explicit consent. Whether voice consent meets that standard, and how it sits with the National Health Act, needs local legal advice. Not assessed here.</p></div>
-  <div class="card"><h2>Where it plugs into SRHI</h2><p class="small">SRHI's public site describes BraveHeart (community intermediaries, app and offline AI tool, including in Abuja's IDP camps), GENSCORE screening, GENCurate transcription, MamaWell and BetaMama Pikin, and a research arm that publishes. I found no public consent or data-use policy. This prototype is the proposed governance layer: one consent record and one council that each tool would check before it reads, trains on or shares anyone's data. Planned, not built: guardian consent for under-18s, and council seats drawn from SRHI's HEAL Society youth chapters. Integration with SRHI's tools is a proposal, not something SRHI has agreed to.</p></div>`;
+  <div class="card"><h2>Where it plugs into SRHI</h2><p class="small">SRHI's public site describes BraveHeart (community counsellors, including in Abuja's IDP camps) and GENSCORE screening. I found no public consent or data-use policy. This prototype is the proposed governance layer: one choice per person and one council that each tool would check before it reads, trains on or shares anyone's data. Integration with SRHI's tools is a proposal, not something SRHI has agreed to.</p></div>`;
 }
 
 /* ---------- shell ---------- */

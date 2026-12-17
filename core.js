@@ -1,8 +1,9 @@
-/* Consent That Speaks - core engine (no dependencies, runs in browser and Node).
+/* Our Voices, Our Terms (Consent That Speaks) - core engine (no dependencies, runs in browser and Node).
  * 1. tamper-evident ledger (hash chain)
  * 2. state derived by replaying the ledger
- * 3. community-council policy: k-threshold, red lines, benefit floor, votes, lived-experience block
- * 4. voice/keypad consent session (IVR-style state machine), English + Naija Pidgin
+ * 3. community-council policy: every data request is decided by the council (yes, no, or yes on our terms),
+ *    with k-threshold, red lines, benefit floor for commercial use, licences that expire, lived-experience block
+ * 4. one-question voice/keypad consent call a day after care (adults only), English + Naija Pidgin
  * SIMULATION ONLY: no telephony, no real participants. Pidgin text needs native-speaker review. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -70,15 +71,12 @@
   }
 
   // ---------- Policy (this is what the community charter would set) ----------
-  const PURPOSES = ['care_record', 'community_research', 'ai_model_training', 'external_sharing'];
-  const PURPOSE_LABEL = {
-    en: { care_record: 'your clinic record', community_research: 'community research', ai_model_training: 'training health AI', external_sharing: 'sharing with outside groups' },
-    pcm: { care_record: 'your clinic record', community_research: 'research for your community', ai_model_training: 'to train AI for health work', external_sharing: 'to share with outside groups' }
-  };
+  const DAY = 86400000, MONTH = 30 * DAY;
   const USES = {
     academic_research: 'Academic research',
     public_health_programme: 'Public health programme',
     model_development: 'AI model development',
+    commercial_product: 'Commercial product',
     insurance_underwriting: 'Insurance underwriting',
     employment_screening: 'Employment screening',
     advertising_targeting: 'Advertising targeting',
@@ -86,6 +84,7 @@
   };
   const POLICY = {
     K_MIN: 10, // never release a group smaller than this (re-identification risk)
+    MAX_LICENCE_MONTHS: 24, // every licence expires
     seats: [
       { id: 'c1', name: 'Community health worker A', role: 'chw' },
       { id: 'c2', name: 'Community health worker B', role: 'chw' },
@@ -95,28 +94,33 @@
       { id: 'l1', name: 'Lived-experience member A', role: 'lived' },
       { id: 'l2', name: 'Lived-experience member B', role: 'lived' }
     ],
-    purposes: {
-      community_research: { need: 4, minBenefitPct: 0 },   // simple majority of 7
-      ai_model_training: { need: 5, minBenefitPct: 10 },   // 2/3 supermajority
-      external_sharing: { need: 5, minBenefitPct: 10 }
+    commercialUses: ['model_development', 'commercial_product'],
+    rules: {
+      noncommercial: { need: 4, minBenefitPct: 0 },   // simple majority of 7
+      commercial: { need: 5, minBenefitPct: 10 }      // 2/3 supermajority, and 10% of fees into the community fund
     },
-    redLines: ['insurance_underwriting', 'employment_screening', 'advertising_targeting', 'law_enforcement_no_court_order']
+    redLines: ['insurance_underwriting', 'employment_screening', 'advertising_targeting', 'law_enforcement_no_court_order'],
+    // conditions written into every licence by code, not goodwill
+    licenceDefaults: { retrainOnWithdrawal: true, findingsFirst: true }
   };
+  const isCommercial = use => POLICY.commercialUses.includes(use);
+  const ruleFor = req => (isCommercial(req.use) ? POLICY.rules.commercial : POLICY.rules.noncommercial);
 
   // ---------- State = replay of the ledger ----------
   function derive(ledger) {
-    const st = { participants: {}, requests: {}, accesses: [], declined: 0, deferred: 0, erasures: [], fund: 0 };
+    const st = { participants: {}, requests: {}, accesses: [], decisions: [], deferred: 0, underAge: 0, erasures: [], fund: 0, lastTs: 0 };
     for (const e of ledger.entries) {
       const d = e.data;
+      st.lastTs = Math.max(st.lastTs, e.ts);
       switch (e.type) {
-        case 'ENROLLED': st.participants[d.pid] = { pid: d.pid, lang: d.lang, site: d.site, channel: d.channel, enrolledAt: e.ts, consents: {}, changed: {} }; break;
-        case 'CONSENT_SET': { const p = st.participants[d.pid]; if (p) { p.consents[d.purpose] = d.value; p.changed[d.purpose] = e.seq; } break; }
-        case 'DECLINED': st.declined++; break;
+        case 'ENROLLED': st.participants[d.pid] = { pid: d.pid, lang: d.lang, site: d.site, channel: d.channel, enrolledAt: e.ts, consent: undefined, changed: 0 }; break;
+        case 'CONSENT_SET': { const p = st.participants[d.pid]; if (p) { p.consent = d.value; p.changed = e.seq; } break; }
+        case 'NOT_ENROLLED': if (d.reason === 'under_18') st.underAge++; break;
         case 'DEFERRED': st.deferred++; break;
         case 'ERASURE_REQUESTED': st.erasures.push({ pid: d.pid, seq: e.seq, ts: e.ts }); break;
-        case 'REQUEST_SUBMITTED': st.requests[d.id] = Object.assign({}, d, { votes: {}, status: 'open', reasons: [], submittedSeq: e.seq }); break;
-        case 'VOTE': { const r = st.requests[d.id]; if (r) r.votes[d.seat] = d.choice; break; }
-        case 'REQUEST_DECIDED': { const r = st.requests[d.id]; if (r) { r.status = d.status; r.reasons = d.reasons || []; } break; }
+        case 'REQUEST_SUBMITTED': st.requests[d.id] = Object.assign({}, d, { votes: {}, voteTerms: {}, status: 'open', reasons: [], terms: [], submittedSeq: e.seq }); break;
+        case 'VOTE': { const r = st.requests[d.id]; if (r) { r.votes[d.seat] = d.choice; if (d.terms) r.voteTerms[d.seat] = d.terms; } break; }
+        case 'REQUEST_DECIDED': { const r = st.requests[d.id]; if (r) { r.status = d.status; r.reasons = d.reasons || []; r.terms = d.terms || []; st.decisions.push({ id: d.id, requester: r.requester, use: r.use, status: d.status, terms: r.terms, seq: e.seq, ts: e.ts }); } break; }
         case 'ACCESS_RELEASED': st.accesses.push(Object.assign({ seq: e.seq, ts: e.ts }, d)); st.fund += d.fund || 0; break;
       }
     }
@@ -124,49 +128,58 @@
   }
 
   // ---------- Access rules ----------
-  function eligible(st, purpose, site) {
+  function eligible(st, site) {
     return Object.values(st.participants)
-      .filter(p => p.consents[purpose] === true && p.consents.care_record === true && (!site || site === 'all' || p.site === site))
+      .filter(p => p.consent === true && (!site || site === 'all' || p.site === site))
       .map(p => p.pid);
   }
   function checkRequest(st, req) {
     const reasons = [];
-    const rule = POLICY.purposes[req.purpose];
-    if (!rule) reasons.push('Unknown purpose: ' + req.purpose);
+    if (!USES[req.use]) reasons.push('Unknown use: ' + req.use);
     if (POLICY.redLines.includes(req.use)) reasons.push('Red line: "' + (USES[req.use] || req.use) + '" is never allowed');
-    if (rule && !(Number(req.benefitPct) >= rule.minBenefitPct)) reasons.push('Benefit share ' + (Number(req.benefitPct) || 0) + '% is below the required ' + rule.minBenefitPct + '%');
-    const el = eligible(st, req.purpose, req.site);
-    if (el.length < POLICY.K_MIN) reasons.push('Only ' + el.length + ' people consented for this use here; at least ' + POLICY.K_MIN + ' are needed so nobody can be singled out');
+    const rule = ruleFor(req);
+    if (!(Number(req.benefitPct) >= rule.minBenefitPct)) reasons.push('Benefit share ' + (Number(req.benefitPct) || 0) + '% is below the required ' + rule.minBenefitPct + '% for commercial use');
+    const m = Number(req.licenceMonths);
+    if (!(m >= 1)) reasons.push('Every licence must expire: set an end date of 1 to ' + POLICY.MAX_LICENCE_MONTHS + ' months');
+    else if (m > POLICY.MAX_LICENCE_MONTHS) reasons.push('A ' + m + '-month licence is longer than the ' + POLICY.MAX_LICENCE_MONTHS + ' months allowed');
+    const el = eligible(st, req.site);
+    if (el.length < POLICY.K_MIN) reasons.push('Only ' + el.length + ' people chose "let the council decide" here; at least ' + POLICY.K_MIN + ' are needed so nobody can be singled out');
     return { ok: reasons.length === 0, reasons, eligible: el };
   }
   function decide(st, req) {
     const chk = checkRequest(st, req);
-    if (!chk.ok) return { status: 'denied', reasons: chk.reasons };
-    const rule = POLICY.purposes[req.purpose];
+    if (!chk.ok) return { status: 'denied', reasons: chk.reasons, terms: [] };
+    const rule = ruleFor(req);
     const votes = Object.entries(req.votes);
     const role = id => (POLICY.seats.find(s => s.id === id) || {}).role;
-    if (votes.some(([id, c]) => c === 'block' && role(id) === 'lived')) return { status: 'blocked', reasons: ['A lived-experience member blocked this request'] };
-    const yes = votes.filter(([, c]) => c === 'approve');
+    if (votes.some(([id, c]) => c === 'block' && role(id) === 'lived')) return { status: 'blocked', reasons: ['A lived-experience member blocked this request'], terms: [] };
+    const yes = votes.filter(([, c]) => c === 'approve' || c === 'approve_terms');
     const no = votes.filter(([, c]) => c === 'reject').length;
     const livedYes = yes.some(([id]) => role(id) === 'lived');
-    if (yes.length >= rule.need && livedYes) return { status: 'approved', reasons: [] };
-    if (no > POLICY.seats.length - rule.need) return { status: 'rejected', reasons: ['Too many rejections to reach ' + rule.need + ' of ' + POLICY.seats.length] };
-    if (yes.length >= rule.need && !livedYes) return { status: 'open', reasons: ['Needs at least one lived-experience member to approve'] };
-    return { status: 'open', reasons: [] };
+    if (yes.length >= rule.need && livedYes) {
+      const terms = yes.filter(([, c]) => c === 'approve_terms').map(([id]) => req.voteTerms[id]).filter(Boolean);
+      return { status: 'approved', reasons: [], terms };
+    }
+    if (no > POLICY.seats.length - rule.need) return { status: 'rejected', reasons: ['Too many rejections to reach ' + rule.need + ' of ' + POLICY.seats.length], terms: [] };
+    if (yes.length >= rule.need && !livedYes) return { status: 'open', reasons: ['Needs at least one lived-experience member to approve'], terms: [] };
+    return { status: 'open', reasons: [], terms: [] };
   }
   function submitRequest(ledger, req, ts) { return append(ledger, 'REQUEST_SUBMITTED', req, ts); }
-  function castVote(ledger, id, seat, choice, ts) {
+  // choice: approve | approve_terms (yes on our terms; terms text required) | reject | block (lived-experience seats only block)
+  function castVote(ledger, id, seat, choice, ts, terms) {
     const st = derive(ledger);
     if (!st.requests[id] || st.requests[id].status !== 'open') throw new Error('Request is not open');
     if (!POLICY.seats.some(s => s.id === seat)) throw new Error('Unknown council seat');
-    if (!['approve', 'reject', 'block'].includes(choice)) throw new Error('Bad vote');
-    append(ledger, 'VOTE', { id, seat, choice }, ts);
+    if (!['approve', 'approve_terms', 'reject', 'block'].includes(choice)) throw new Error('Bad vote');
+    if (choice === 'approve_terms' && !(terms && String(terms).trim())) throw new Error('Say what the terms are');
+    append(ledger, 'VOTE', { id, seat, choice, terms: choice === 'approve_terms' ? String(terms).trim() : '' }, ts);
     const st2 = derive(ledger);
     const out = decide(st2, st2.requests[id]);
-    if (out.status !== 'open') append(ledger, 'REQUEST_DECIDED', { id, status: out.status, reasons: out.reasons }, ts);
+    if (out.status !== 'open') append(ledger, 'REQUEST_DECIDED', { id, status: out.status, reasons: out.reasons, terms: out.terms }, ts);
     return out;
   }
-  // Release happens only for an approved request, and only for people whose consent is active right now.
+  // Release happens only for an approved request, only for people whose choice is "let the council decide" right now,
+  // and only under a licence that expires, requires retraining without withdrawn data, and returns findings first.
   function release(ledger, id, ts) {
     const st = derive(ledger);
     const r = st.requests[id];
@@ -174,16 +187,25 @@
     if (st.accesses.some(a => a.requestId === id)) throw new Error('Already released');
     const chk = checkRequest(st, r);
     if (!chk.ok) throw new Error('Cannot release: ' + chk.reasons.join('; '));
-    const fee = Number(r.fee) || 0, pct = Number(r.benefitPct) || 0;
-    return append(ledger, 'ACCESS_RELEASED', { requestId: id, requester: r.requester, purpose: r.purpose, use: r.use, site: r.site, pids: chk.eligible, count: chk.eligible.length, fee, benefitPct: pct, fund: Math.round(fee * pct) / 100 }, ts);
+    const t = ts == null ? Date.now() : ts;
+    const fee = Number(r.fee) || 0, pct = Number(r.benefitPct) || 0, months = Number(r.licenceMonths);
+    return append(ledger, 'ACCESS_RELEASED', {
+      requestId: id, requester: r.requester, use: r.use, site: r.site, pids: chk.eligible, count: chk.eligible.length,
+      fee, benefitPct: pct, fund: Math.round(fee * pct) / 100,
+      licenceMonths: months, expiresTs: t + months * MONTH, terms: r.terms || [],
+      retrainOnWithdrawal: POLICY.licenceDefaults.retrainOnWithdrawal, findingsFirst: POLICY.licenceDefaults.findingsFirst
+    }, t);
   }
-  // People who withdrew after a release: the recipient must be told to stop using and delete.
-  function withdrawalNotices(st) {
-    const out = [];
+  const isActive = (a, now) => now < a.expiresTs;
+  // People who withdrew after a release: the recipient must stop using their data and retrain any model without it.
+  // Expired licences owe nothing further. "now" defaults to the latest time in the ledger.
+  function withdrawalNotices(st, now) {
+    const t = now == null ? st.lastTs : now, out = [];
     for (const a of st.accesses) {
+      if (!isActive(a, t)) continue;
       for (const pid of a.pids) {
         const p = st.participants[pid];
-        if (p && p.consents[a.purpose] === false && p.changed[a.purpose] > a.seq) out.push({ requestId: a.requestId, requester: a.requester, pid });
+        if (p && p.consent === false && p.changed > a.seq) out.push({ requestId: a.requestId, requester: a.requester, pid, retrain: !!a.retrainOnWithdrawal });
       }
     }
     return out;
@@ -193,75 +215,79 @@
   const TEXT = {
     en: {
       lang: 'For English, press 1. For Naija Pidgin, press 2.',
-      intro: 'Hello. This is the community health line of the Slum and Rural Health Initiative. We want to ask how your health information may be used. This is your choice. Saying no will never change the care you get. Press 1 to continue. Press 2 to stop. Press 9 to hear this again.',
-      p_care_record: 'First. May your community health worker keep a record of your health visits, to look after you? Only your health worker and clinic can see it. Press 1 for yes. Press 2 for no. Press 9 to hear this again.',
-      p_community_research: 'Second. May your record, with your name taken off, be used by researchers to understand health problems in your community? A council of community members, including young people and people with lived experience, must approve every request. Press 1 for yes. Press 2 for no. Press 9 to hear this again.',
-      p_ai_model_training: 'Third. May your record, with your name taken off, be used to train computer programs, called AI, that help health workers? The council must approve every request by a large majority, and part of any money earned goes back to your community. Press 1 for yes. Press 2 for no. Press 9 to hear this again.',
-      p_external_sharing: 'Fourth. May your record, with your name taken off, be shared with outside groups such as government agencies or companies? The council must approve every request by a large majority, some uses are never allowed, and part of any money earned goes back to your community. Press 1 for yes. Press 2 for no. Press 9 to hear this again.',
+      intro: 'Hello. This is the community health line of the Slum and Rural Health Initiative, calling a day after your visit. This call is separate from your health worker. We want to ask you one question about your voice and screening information. This is your choice. Saying no will never change the care you get. Press 1 to continue. Press 2 to stop. Press 9 to hear this again.',
+      age: 'Are you 18 or older? Press 1 for yes. Press 2 for no.',
+      under_18: 'Thank you. This pilot is only for people aged 18 and over. Nothing has been saved, and your care does not change. Goodbye.',
+      q: 'Here is the question. Researchers and companies sometimes ask to use health information, with your name taken off. A council of community members, including young people and people with lived experience, decides every request. It can say no, or yes on its own terms. Part of any money earned goes into a fund the council spends. Press 1 to let the council decide for you. Press 2 to never use your information beyond your own care. Press 9 to hear this again.',
       tb1: 'A quick check, to be sure we explained well. If you say no to something, will your care stop? Press 1 for yes. Press 2 for no.',
       tb2: 'Can you change your mind later? Press 1 for yes. Press 2 for no.',
       retry: 'Let me explain again. Saying no never stops your care. And you can change your mind at any time by calling this line.',
       deferred: 'Thank you. A community health worker will visit to explain in person. Nothing has been saved.',
-      declined_care: 'Okay. Nothing is saved, and your care does not change. Goodbye.',
       goodbye: 'Goodbye.',
+      summary_yes: 'Let the council decide.',
+      summary_no: 'Never use my information beyond my care.',
       confirm: 'You said: {summary} Press 1 to save this. Press 2 to start again.',
-      yes_part: 'Yes to {list}.', no_part: 'No to {list}.',
       saved: 'Saved. Your code is {code}. Keep it safe. Call any time, press 2 to change your mind, or 3 to hear who has used your information.',
       ask_pid: 'Please enter your six digit code, then press hash.',
       bad_pid: 'We could not find that code. Please try again.',
-      menu: 'Press 1 to hear your choices. Press 2 to change a choice. Press 3 to hear who has used your information. Press 4 to stop everything and ask for your record to be deleted.',
-      my_choices: 'Your choices now. {summary}',
-      change_which: 'Which one? Press 1 for clinic record. Press 2 for community research. Press 3 for training AI. Press 4 for sharing with outside groups.',
-      change_val: 'For {what}. Press 1 for yes. Press 2 for no.',
+      menu: 'Press 1 to hear your choice. Press 2 to change it. Press 3 to hear who has used your information. Press 4 to stop everything and ask for your record to be deleted. Press 5 to hear recent council decisions.',
+      my_choices: 'Your choice now. {summary}',
+      change_val: 'Press 1 to let the council decide for you. Press 2 to never use your information beyond your own care.',
       changed: 'Done. Your choice is changed from now on.',
       no_use: 'Nobody has used your information yet.',
-      used: 'Your information was included {n} time(s). The latest was {who}, for {use}. {told}',
-      told_yes: 'You changed your mind after that, so they were told to stop using it and delete it.',
+      used: 'Your information was included {n} time(s). The latest was {who}, for {use}. Their licence ends on {until}, and they must retrain any model without data from people who withdraw. {told}',
+      told_yes: 'You changed your mind after that, so they were told to stop using it and to retrain without it.',
       told_no: '',
-      withdrawn_all: 'Done. We have stopped all sharing and asked for your record to be deleted. Goodbye.',
-      none: 'nothing'
+      withdrawn_all: 'Done. We have stopped all future use and asked for your record to be deleted. Goodbye.',
+      decisions: 'Recent council decisions. {list}',
+      dec_item: '{who}, for {use}: {status}.',
+      none_dec: 'The council has not decided any requests yet.',
+      st_approved: 'approved', st_rejected: 'refused', st_blocked: 'blocked by a member with lived experience', st_denied: 'not allowed by the rules', st_open: 'still open'
     },
     pcm: {
       lang: 'For English, press 1. For Naija Pidgin, press 2.',
-      intro: 'Hello. Na Slum and Rural Health Initiative community health line be this. We wan ask how dem fit use your health information. Na your choice. If you talk say no, the care wey you dey get no go change. Press 1 make we continue. Press 2 make we stop. Press 9 make you hear am again.',
-      p_care_record: 'First one. You gree make your community health worker keep record of your health visit so dem fit take care of you? Na only your health worker and clinic fit see am. Press 1 for yes. Press 2 for no. Press 9 make you hear am again.',
-      p_community_research: 'Second one. You gree make dem use your record, but dem go comot your name, for research wey go help dem understand health wahala for your community? Council of community people, including young people and people wey don pass through am, must agree for every request. Press 1 for yes. Press 2 for no. Press 9 make you hear am again.',
-      p_ai_model_training: 'Third one. You gree make dem use your record, dem comot your name, train computer program wey dem dey call AI, wey go help health workers? The council must agree with plenty votes for every request, and part of any money wey dem make go come back to your community. Press 1 for yes. Press 2 for no. Press 9 make you hear am again.',
-      p_external_sharing: 'Fourth one. You gree make dem share your record, dem comot your name, with outside people like government office or company? The council must agree with plenty votes for every request, some use dem no go ever allow, and part of any money wey dem make go come back to your community. Press 1 for yes. Press 2 for no. Press 9 make you hear am again.',
+      intro: 'Hello. Na Slum and Rural Health Initiative community health line dey call you, one day after your visit. This call no get anything to do with your health worker. We wan ask you one question about your voice and screening information. Na your choice. If you talk say no, the care wey you dey get no go change. Press 1 make we continue. Press 2 make we stop. Press 9 make you hear am again.',
+      age: 'You don reach 18 years or more? Press 1 for yes. Press 2 for no.',
+      under_18: 'Thank you. This one na only for people wey reach 18 years and above. We no save anything, and your care no change. Bye bye.',
+      q: 'Na the question be this. Sometimes researchers and companies dey ask to use health information, dem go comot your name. Council of community people, including young people and people wey don pass through am, dey decide every request. Dem fit say no, or say yes with their own conditions. Part of any money wey dem make go enter fund wey the council dey spend. Press 1 make council decide for you. Press 2 make dem never use your information outside your own care. Press 9 make you hear am again.',
       tb1: 'Small check make we sure say we explain well. If you talk say no to something, the care go stop? Press 1 for yes. Press 2 for no.',
       tb2: 'You fit change your mind later? Press 1 for yes. Press 2 for no.',
       retry: 'Make I explain again. If you talk say no, dem no go stop your care. And you fit change your mind any time, just call this line.',
       deferred: 'Thank you. Community health worker go visit make e explain for person. We never save anything.',
-      declined_care: 'Okay. We no save anything, and your care no change. Bye bye.',
       goodbye: 'Bye bye.',
+      summary_yes: 'Make the council decide.',
+      summary_no: 'Make dem never use my information outside my care.',
       confirm: 'You talk say: {summary} Press 1 make we save am. Press 2 make we start again.',
-      yes_part: 'Yes to {list}.', no_part: 'No to {list}.',
       saved: 'We don save am. Your code na {code}. Keep am well. Call any time, press 2 to change your mind, or 3 to hear who don use your information.',
       ask_pid: 'Abeg enter your six digit code, then press hash.',
       bad_pid: 'We no see that code. Abeg try again.',
-      menu: 'Press 1 to hear your choices. Press 2 to change one. Press 3 to hear who don use your information. Press 4 to stop everything and ask make dem delete your record.',
-      my_choices: 'Your choices now. {summary}',
-      change_which: 'Which one? Press 1 for clinic record. Press 2 for research. Press 3 for AI training. Press 4 for share with outside groups.',
-      change_val: 'For {what}. Press 1 for yes. Press 2 for no.',
+      menu: 'Press 1 to hear your choice. Press 2 to change am. Press 3 to hear who don use your information. Press 4 to stop everything and ask make dem delete your record. Press 5 to hear wetin council don decide.',
+      my_choices: 'Your choice now. {summary}',
+      change_val: 'Press 1 make council decide for you. Press 2 make dem never use your information outside your own care.',
       changed: 'E don do. Your choice don change from now.',
       no_use: 'Nobody never use your information.',
-      used: 'Dem don include your information {n} time(s). The last one na {who}, for {use}. {told}',
-      told_yes: 'You change your mind after that one, so dem don tell them make dem stop use am and delete am.',
+      used: 'Dem don include your information {n} time(s). The last one na {who}, for {use}. Their permission go end for {until}, and dem must train any model again without data of people wey comot. {told}',
+      told_yes: 'You change your mind after that one, so dem don tell them make dem stop use am and train again without am.',
       told_no: '',
-      withdrawn_all: 'E don do. We don stop all sharing and ask make dem delete your record. Bye bye.',
-      none: 'nothing'
+      withdrawn_all: 'E don do. We don stop all future use and ask make dem delete your record. Bye bye.',
+      decisions: 'Wetin council don decide recently. {list}',
+      dec_item: '{who}, for {use}: {status}.',
+      none_dec: 'Council never decide any request yet.',
+      st_approved: 'dem agree', st_rejected: 'dem refuse', st_blocked: 'person wey don pass through am block am', st_denied: 'the rules no allow am', st_open: 'dem never finish'
     }
   };
   const T = (lang, id, vars) => (TEXT[lang][id] || '').replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''));
-  const list = (lang, arr) => (arr.length ? arr.map(p => PURPOSE_LABEL[lang][p]).join(', ') : TEXT[lang].none);
-  function summarize(lang, choices) {
-    const yes = PURPOSES.filter(p => choices[p] === true), no = PURPOSES.filter(p => choices[p] === false);
-    return [yes.length ? T(lang, 'yes_part', { list: list(lang, yes) }) : '', no.length ? T(lang, 'no_part', { list: list(lang, no) }) : ''].filter(Boolean).join(' ');
+  const summarize = (lang, choice) => T(lang, choice === true ? 'summary_yes' : 'summary_no');
+  const dateOf = ts => new Date(ts).toISOString().slice(0, 10);
+  function decisionsSpoken(lang, st) {
+    const d = st.decisions.slice(-3).reverse();
+    if (!d.length) return T(lang, 'none_dec');
+    return T(lang, 'decisions', { list: d.map(x => T(lang, 'dec_item', { who: x.requester, use: USES[x.use] || x.use, status: T(lang, 'st_' + x.status) })).join(' ') });
   }
 
   function newSession(opts) {
     opts = opts || {};
-    return { step: 'lang', lang: 'en', mode: opts.mode || 'new', site: opts.site || 'Ibadan', channel: opts.channel || 'voice', idx: 0, choices: {}, tbFail: 0, pid: null, buf: '', pidTries: 0, target: null, last: '' };
+    return { step: 'lang', lang: 'en', mode: opts.mode || 'new', site: opts.site || 'Ibadan', channel: opts.channel || 'voice', choice: null, tbFail: 0, pid: null, buf: '', pidTries: 0, last: '' };
   }
   function greeting(s) { s.last = T('en', 'lang'); return s.last; }
 
@@ -283,17 +309,17 @@
         }
         return { say: s.last, events: ev, end: false };
       case 'intro':
-        if (key === '1') { s.step = 'purpose'; s.idx = 0; s.choices = {}; return say('p_' + PURPOSES[0]); }
+        if (key === '1') { s.step = 'age'; return say('age'); }
         if (key === '2') return end('goodbye');
         return say('intro');
-      case 'purpose': {
-        if (!yn) return say('p_' + PURPOSES[s.idx]);
-        s.choices[PURPOSES[s.idx]] = key === '1';
-        if (s.idx === 0 && key === '2') { ev.push({ type: 'DECLINED', data: { lang: s.lang, site: s.site } }); return end('declined_care'); }
-        s.idx++;
-        if (s.idx < PURPOSES.length) return say('p_' + PURPOSES[s.idx]);
+      case 'age':
+        if (key === '1') { s.step = 'question'; s.choice = null; return say('q'); }
+        if (key === '2') { ev.push({ type: 'NOT_ENROLLED', data: { reason: 'under_18', lang: s.lang, site: s.site } }); return end('under_18'); }
+        return say('age');
+      case 'question':
+        if (!yn) return say('q');
+        s.choice = key === '1';
         s.step = 'tb1'; return say('tb1');
-      }
       case 'tb1':
       case 'tb2': {
         if (!yn) return say(s.step);
@@ -304,16 +330,16 @@
           return say('retry', null, T(s.lang, s.step));
         }
         if (s.step === 'tb1') { s.step = 'tb2'; return say('tb2'); }
-        s.step = 'confirm'; return say('confirm', { summary: summarize(s.lang, s.choices) });
+        s.step = 'confirm'; return say('confirm', { summary: summarize(s.lang, s.choice) });
       }
       case 'confirm': {
-        if (key === '2') { s.step = 'purpose'; s.idx = 0; s.choices = {}; s.tbFail = 0; return say('p_' + PURPOSES[0]); }
-        if (key !== '1') return say('confirm', { summary: summarize(s.lang, s.choices) });
+        if (key === '2') { s.step = 'question'; s.choice = null; s.tbFail = 0; return say('q'); }
+        if (key !== '1') return say('confirm', { summary: summarize(s.lang, s.choice) });
         let pid;
         do { pid = String(100000 + Math.floor(ctx.rng() * 900000)); } while (ctx.state.participants[pid]);
         s.pid = pid;
         ev.push({ type: 'ENROLLED', data: { pid, lang: s.lang, site: s.site, channel: s.channel } });
-        for (const p of PURPOSES) ev.push({ type: 'CONSENT_SET', data: { pid, purpose: p, value: s.choices[p] === true } });
+        ev.push({ type: 'CONSENT_SET', data: { pid, value: s.choice === true } });
         return end('saved', { code: pid.split('').join(' ') });
       }
       case 'enter_pid': {
@@ -329,28 +355,26 @@
       }
       case 'menu': {
         const p = ctx.state.participants[s.pid];
-        if (key === '1') { const c = {}; PURPOSES.forEach(x => { c[x] = p.consents[x] === true; }); return say('my_choices', { summary: summarize(s.lang, c) }, T(s.lang, 'menu')); }
-        if (key === '2') { s.step = 'change'; return say('change_which'); }
+        if (key === '1') return say('my_choices', { summary: summarize(s.lang, p.consent === true) }, T(s.lang, 'menu'));
+        if (key === '2') { s.step = 'change_val'; return say('change_val'); }
         if (key === '3') {
           const mine = ctx.state.accesses.filter(a => a.pids.includes(s.pid));
           if (!mine.length) return say('no_use', null, T(s.lang, 'menu'));
           const last = mine[mine.length - 1];
           const told = withdrawalNotices(ctx.state).some(n => n.pid === s.pid && n.requestId === last.requestId);
-          return say('used', { n: mine.length, who: last.requester, use: USES[last.use] || last.use, told: told ? T(s.lang, 'told_yes') : '' }, T(s.lang, 'menu'));
+          return say('used', { n: mine.length, who: last.requester, use: USES[last.use] || last.use, until: dateOf(last.expiresTs), told: told ? T(s.lang, 'told_yes') : '' }, T(s.lang, 'menu'));
         }
         if (key === '4') {
-          for (const x of PURPOSES) ev.push({ type: 'CONSENT_SET', data: { pid: s.pid, purpose: x, value: false } });
+          ev.push({ type: 'CONSENT_SET', data: { pid: s.pid, value: false } });
           ev.push({ type: 'ERASURE_REQUESTED', data: { pid: s.pid } });
           return end('withdrawn_all');
         }
+        if (key === '5') { s.last = decisionsSpoken(s.lang, ctx.state) + ' ' + T(s.lang, 'menu'); return { say: s.last, events: ev, end: false }; }
         return say('menu');
       }
-      case 'change':
-        if (/^[1-4]$/.test(key)) { s.target = PURPOSES[Number(key) - 1]; s.step = 'change_val'; return say('change_val', { what: PURPOSE_LABEL[s.lang][s.target] }); }
-        return say('change_which');
       case 'change_val':
-        if (!yn) return say('change_val', { what: PURPOSE_LABEL[s.lang][s.target] });
-        ev.push({ type: 'CONSENT_SET', data: { pid: s.pid, purpose: s.target, value: key === '1' } });
+        if (!yn) return say('change_val');
+        ev.push({ type: 'CONSENT_SET', data: { pid: s.pid, value: key === '1' } });
         s.step = 'menu'; return say('changed', null, T(s.lang, 'menu'));
     }
     return { say: s.last, events: ev, end: false };
@@ -360,5 +384,5 @@
   function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   function applyEvents(ledger, events, ts) { events.forEach(e => append(ledger, e.type, e.data, ts)); }
 
-  return { sha256hex, makeLedger, append, verify, derive, POLICY, PURPOSES, PURPOSE_LABEL, USES, eligible, checkRequest, decide, submitRequest, castVote, release, withdrawalNotices, TEXT, T, newSession, greeting, press, summarize, mulberry32, applyEvents };
+  return { sha256hex, makeLedger, append, verify, derive, POLICY, USES, MONTH, isCommercial, ruleFor, eligible, checkRequest, decide, submitRequest, castVote, release, isActive, withdrawalNotices, decisionsSpoken, dateOf, TEXT, T, newSession, greeting, press, summarize, mulberry32, applyEvents };
 });
